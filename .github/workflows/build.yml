@@ -1,8 +1,9 @@
 name: Build and publish images
 
-# Builds ARM64 images for the k3s node and publishes them to GHCR with an
-# immutable commit tag. Deploying is a separate, reviewed change: bump the tag
-# in the infrastructure repository's carbonshift manifest.
+# Builds ARM64 images for the k3s node, tests them and publishes them to GHCR
+# with an immutable commit tag. A pull request gets the same build and the same
+# tests, but publishes nothing. Deploying is a separate, reviewed change: bump
+# the tag in the infrastructure repository's carbonshift manifest.
 
 on:
   push:
@@ -12,23 +13,23 @@ on:
       - "frontend/**"
       - "backend/**"
       - ".github/workflows/build.yml"
+  pull_request:
   workflow_dispatch:
 
 concurrency:
-  group: carbonshift-images
-  cancel-in-progress: false
+  group: carbonshift-images-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
-  packages: write
 
 env:
   REGISTRY_PREFIX: ghcr.io/antonsatt/carbonshift
   PUBLIC_API_URL: https://carbonshift.antonsatt.com
 
 jobs:
-  build-and-publish:
-    name: Build, smoke-test and publish
+  build-and-test:
+    name: Build and smoke-test
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
 
@@ -39,12 +40,12 @@ jobs:
       - name: Build ARM64 images
         run: |
           set -euo pipefail
-          docker build --pull \
+          docker build \
             --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
             --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
             --tag "${REGISTRY_PREFIX}-backend:${GITHUB_SHA}" \
             backend
-          docker build --pull \
+          docker build \
             --build-arg "NEXT_PUBLIC_API_URL=${PUBLIC_API_URL}" \
             --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
             --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
@@ -52,42 +53,38 @@ jobs:
             frontend
 
       - name: Smoke-test images
-        run: |
-          set -euo pipefail
-          backend_id="$(docker run --detach --publish 127.0.0.1:8000:8000 "${REGISTRY_PREFIX}-backend:${GITHUB_SHA}")"
-          frontend_id="$(docker run --detach --publish 127.0.0.1:3000:3000 "${REGISTRY_PREFIX}-frontend:${GITHUB_SHA}")"
-          cleanup() {
-            docker rm --force "${backend_id}" "${frontend_id}" >/dev/null 2>&1 || true
-          }
-          trap cleanup EXIT
+        run: tests/smoke-test.sh "${REGISTRY_PREFIX}-backend:${GITHUB_SHA}" "${REGISTRY_PREFIX}-frontend:${GITHUB_SHA}"
 
-          for attempt in {1..30}; do
-            if curl --fail --silent http://127.0.0.1:8000/api/v1/health >/dev/null \
-              && curl --fail --silent http://127.0.0.1:3000/ >/tmp/index.html; then
-              break
-            fi
-            if [ "${attempt}" -eq 30 ]; then
-              docker logs "${backend_id}"
-              docker logs "${frontend_id}"
-              exit 1
-            fi
-            sleep 1
-          done
+      # The tested images are handed over as they are, not built again.
+      - name: Save the tested images
+        if: github.event_name != 'pull_request'
+        run: docker save --output images.tar "${REGISTRY_PREFIX}-backend:${GITHUB_SHA}" "${REGISTRY_PREFIX}-frontend:${GITHUB_SHA}"
 
-          curl --fail --silent --show-error -X POST http://127.0.0.1:8000/api/v1/simulate \
-            -H 'Content-Type: application/json' \
-            -d '{"instance_type":"m5.large","current_region":"eu-central-1"}' \
-            | grep --fixed-strings --quiet '"success":true'
-          grep --fixed-strings --quiet "CarbonShift" /tmp/index.html
+      - name: Hand them to the publish job
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v7
+        with:
+          name: images
+          path: images.tar
+          retention-days: 1
 
-          # Both images must run as an unprivileged user.
-          for image in backend frontend; do
-            uid="$(docker run --rm --entrypoint id "${REGISTRY_PREFIX}-${image}:${GITHUB_SHA}" -u)"
-            if [ "${uid}" = "0" ]; then
-              echo "${image} runs as root" >&2
-              exit 1
-            fi
-          done
+  publish:
+    name: Publish
+    if: github.event_name != 'pull_request'
+    needs: build-and-test
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    permissions:
+      packages: write
+
+    steps:
+      - name: Fetch the tested images
+        uses: actions/download-artifact@v8
+        with:
+          name: images
+
+      - name: Load them
+        run: docker load --input images.tar
 
       - name: Log in to GHCR
         run: |

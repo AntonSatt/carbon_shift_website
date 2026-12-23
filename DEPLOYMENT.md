@@ -22,6 +22,7 @@ Test locally:
 docker build -t carbonshift-backend backend
 docker build --build-arg NEXT_PUBLIC_API_URL=http://localhost:8000 \
   -t carbonshift-frontend frontend
+tests/smoke-test.sh carbonshift-backend carbonshift-frontend
 ```
 
 The rest of this guide describes the earlier deployment on a DigitalOcean
