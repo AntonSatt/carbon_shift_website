@@ -9,7 +9,7 @@ A modern web application that helps companies and individuals simulate and visua
 ## Features
 
 - ⚡ **Instant Simulation**: Calculate carbon emissions and costs for your cloud workloads
-- 🌍 **Multi-Region Comparison**: Compare across 20+ AWS regions worldwide
+- 🌍 **Multi-Region Comparison**: Compare across 18 AWS regions worldwide
 - 📊 **Visual Dashboard**: Interactive charts showing emissions and cost comparisons
 - 🤖 **AI Insights**: Get personalized sustainability reports with actionable recommendations
 - 🎯 **Smart Recommendations**: AI considers your location, priorities, latency, and compliance
@@ -28,11 +28,11 @@ A modern web application that helps companies and individuals simulate and visua
 - **next-themes** for dark mode support
 
 ### Backend
-- **FastAPI** (Python 3.10+)
+- **FastAPI** (Python 3.11+)
 - **Pydantic** for data validation and settings
 - **httpx** for async HTTP requests
 - **Amazon Bedrock** (Claude 3) for AI insights (optional)
-- **OpenRouter** (Gemini 2.0 Flash) for AI insights (recommended, optional)
+- **OpenRouter** (Gemini 2.5 Flash Lite) for AI insights (recommended, optional)
 
 ### Data Sources
 - Static carbon intensity database (based on Electricity Maps & IEA data)
@@ -42,9 +42,9 @@ A modern web application that helps companies and individuals simulate and visua
 
 ### Prerequisites
 
-- Node.js 18+
-- Python 3.10+
-- npm or pnpm
+- Node.js 20.9+
+- Python 3.11+
+- npm
 
 ### Backend Setup
 
@@ -74,7 +74,7 @@ The API will be available at http://localhost:8000
 cd frontend
 
 # Install dependencies
-npm install
+npm ci
 
 # Run development server
 npm run dev
@@ -134,7 +134,7 @@ The app will be available at http://localhost:3000
 
 # Option 1: OpenRouter (Recommended) - Fast, cheap, reliable
 OPENROUTER_API_KEY=your_openrouter_api_key_here
-OPENROUTER_MODEL=google/gemini-2.0-flash-001  # Default model
+OPENROUTER_MODEL=google/gemini-2.5-flash-lite  # Default model
 OPENROUTER_APP_URL=http://localhost:3000  # Your app URL
 
 # Option 2: Amazon Bedrock (Alternative)
@@ -158,7 +158,7 @@ The application supports three modes for generating sustainability insights:
 1. **OpenRouter (Recommended)**: Fast, cost-effective, reliable
    - Set `OPENROUTER_API_KEY` in backend `.env`
    - Get your API key from [openrouter.ai](https://openrouter.ai)
-   - Default model: Gemini 2.0 Flash (very fast and cheap)
+   - Default model: Gemini 2.5 Flash Lite (very fast and cheap)
 
 2. **Amazon Bedrock**: For AWS-integrated deployments
    - Set `USE_BEDROCK=true` in backend `.env`
@@ -176,7 +176,7 @@ Carbon intensity values (gCO2/kWh) are based on:
 - [IEA World Energy Outlook](https://www.iea.org/)
 - Regional electricity grid data (2024 averages)
 
-The application includes data for 20+ AWS regions worldwide, with carbon intensities ranging from:
+The application includes data for 18 AWS regions worldwide, with carbon intensities ranging from:
 - **Lowest**: Sweden (Stockholm) - 45 gCO2/kWh
 - **Highest**: Australia (Sydney) - 700 gCO2/kWh
 
@@ -188,10 +188,8 @@ Prices may vary - for production use with real-time pricing, integrate with AWS 
 ## Supported Instance Types
 
 The application includes power consumption models for common AWS EC2 instance types:
-- **t3 family**: t3.micro, t3.small, t3.medium, t3.large, t3.xlarge, t3.2xlarge
-- **t4g family**: t4g.micro, t4g.small, t4g.medium, t4g.large (ARM-based)
+- **t3 family**: t3.micro, t3.small, t3.medium, t3.large, t3.xlarge
 - **m5 family**: m5.large, m5.xlarge, m5.2xlarge, m5.4xlarge
-- **m6i family**: m6i.large, m6i.xlarge, m6i.2xlarge
 - **c5 family**: c5.large, c5.xlarge, c5.2xlarge (compute-optimized)
 - **r5 family**: r5.large, r5.xlarge, r5.2xlarge (memory-optimized)
 
@@ -209,33 +207,23 @@ The AI insights system includes intelligent location-aware recommendations:
 
 Contributions are welcome! Please feel free to submit a Pull Request.
 
-## Deployment
+## Tests
 
-See [DEPLOYMENT.md](DEPLOYMENT.md) for complete production deployment instructions.
-
-The application is production-ready and deployed using:
-- **Process Manager**: PM2 for both frontend and backend services
-- **Web Server**: Nginx as reverse proxy with SSL/TLS (Certbot)
-- **Platform**: DigitalOcean Droplet (Ubuntu 24 LTS)
-
-### Quick Production Setup
+The tests start both finished images and use the site the way a visitor does: they ask the API for a simulation, and run one in a real browser to see that the report and the charts are drawn. The calls to AWS and OpenRouter are checked with stand-ins, so no keys are needed and nothing costs money. Docker, curl and jq are enough:
 
 ```bash
-# Backend (managed by PM2)
-cd backend
-source venv/bin/activate
-pm2 start venv/bin/python --name carbonshift-backend \
-  --interpreter none -- -m uvicorn app.main:app --host 0.0.0.0 --port 8000
-
-# Frontend (managed by PM2)
-cd frontend
-npm run build
-pm2 start npm --name carbonshift-frontend -- start
-
-# Save PM2 configuration
-pm2 save
-pm2 startup  # Enable auto-start on reboot
+docker build -t carbonshift-backend backend
+docker build --build-arg NEXT_PUBLIC_API_URL=http://localhost:8000 -t carbonshift-frontend frontend
+tests/smoke-test.sh carbonshift-backend carbonshift-frontend
 ```
+
+GitHub Actions runs the same tests for every pull request. A push to `main` that changes the frontend or the backend also publishes the tested images, with the commit as their tag.
+
+Versions are exact, so an update is always a change you can see and test: base images with a digest, npm packages through `package-lock.json`, and the Python packages in `requirements.txt` with `==`.
+
+## Deployment
+
+The site runs as two container images, one for the frontend and one for the backend. See [DEPLOYMENT.md](DEPLOYMENT.md).
 
 The application can also be deployed on:
 - **Frontend**: Vercel, Netlify, or any Node.js hosting
@@ -277,6 +265,10 @@ carbon_shift_website/
 │   │       ├── types.ts              # TypeScript types
 │   │       └── utils.ts              # Utilities
 │   └── package.json
+├── tests/
+│   ├── smoke-test.sh                 # Starts both images and tests them
+│   ├── outside-services.py           # The calls to AWS and OpenRouter
+│   └── browser.mjs                   # A simulation in a real browser
 └── README.md
 ```
 
